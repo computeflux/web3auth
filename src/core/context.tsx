@@ -1353,10 +1353,46 @@ export function Web3AuthProvider({
             throw new Error("Wallet not initialized");
         }
 
-        await p.request({
-            method: "wallet_switchEthereumChain",
-            params: [{ chainId: params.chainId }],
-        });
+        try {
+            await p.request({
+                method: "wallet_switchEthereumChain",
+                params: [{ chainId: params.chainId }],
+            });
+        } catch (err: unknown) {
+            // 钱包未添加该链（MetaMask 4902 "Unrecognized chain ID"）：
+            // 从配置的 chains 里取链参数，先 wallet_addEthereumChain 再重试切换
+            const code = (err as { code?: number })?.code;
+            const target = (
+                configRef.current.web3AuthOptions.chains ?? []
+            ).find(
+                (c) =>
+                    String(c.chainId).toLowerCase() ===
+                    String(params.chainId).toLowerCase(),
+            );
+            if (code !== 4902 || !target) throw err;
+            await p.request({
+                method: "wallet_addEthereumChain",
+                params: [
+                    {
+                        chainId: target.chainId,
+                        chainName: target.displayName,
+                        rpcUrls: target.rpcTarget ? [target.rpcTarget] : [],
+                        nativeCurrency: {
+                            name: target.tickerName || target.ticker,
+                            symbol: target.ticker,
+                            decimals: target.decimals ?? 18,
+                        },
+                        blockExplorerUrls: target.blockExplorerUrl
+                            ? [target.blockExplorerUrl]
+                            : [],
+                    },
+                ],
+            });
+            await p.request({
+                method: "wallet_switchEthereumChain",
+                params: [{ chainId: params.chainId }],
+            });
+        }
         setChainId(params.chainId);
     }, []);
 
